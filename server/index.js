@@ -1334,10 +1334,34 @@ function handlePluginWsProxy(clientWs, pathname) {
     });
 }
 
+// Heartbeat — keep idle WebSockets alive through proxies/browser timeouts and
+// detect dead peers proactively. Browsers respond to PING frames automatically.
+// Without this, idle chat sockets close with code=1006 ~5 min in (Firefox in
+// particular), which the client treats as a reconnect — causing UI flicker as
+// the server-message refresh re-merges identical content.
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const heartbeatInterval = setInterval(() => {
+    for (const ws of wss.clients) {
+        if (ws.isAlive === false) {
+            const id = ws._connId ? `[${ws._connId}]` : '';
+            console.log(`[HEARTBEAT] Terminating unresponsive socket ${id}`);
+            ws.terminate();
+            continue;
+        }
+        ws.isAlive = false;
+        try { ws.ping(); } catch { /* ignore */ }
+    }
+}, HEARTBEAT_INTERVAL_MS);
+wss.on('close', () => clearInterval(heartbeatInterval));
+
 // WebSocket connection handler that routes based on URL path
 wss.on('connection', (ws, request) => {
     const url = request.url;
     console.log('[INFO] Client connected to:', url);
+
+    // Mark alive, refresh on every pong frame the client sends back.
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
 
     // Parse URL to get pathname without query parameters
     const urlObj = new URL(url, 'http://localhost');
