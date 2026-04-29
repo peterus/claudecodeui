@@ -153,6 +153,24 @@ function isEquivalentNormalizedMessage(a: NormalizedMessage, b: NormalizedMessag
     return true;
   }
 
+  // A user message gets an optimistic `local_<ts>_<rand>` entry the moment
+  // it's sent, then the SDK echoes the canonical version back (`<uuid>_text_<idx>`)
+  // with the server-side timestamp. Without dedup the same prompt renders
+  // twice — once with the user avatar (server entry, integrated into merged
+  // history) and once without (client-only optimistic entry).
+  if (
+    a.kind === 'text' &&
+    b.kind === 'text' &&
+    a.role === 'user' &&
+    b.role === 'user' &&
+    typeof a.content === 'string' &&
+    a.content.length > 0 &&
+    a.content === b.content &&
+    (a.id.startsWith('local_') || b.id.startsWith('local_'))
+  ) {
+    return true;
+  }
+
   if (a.role === 'user' || b.role === 'user') {
     return false;
   }
