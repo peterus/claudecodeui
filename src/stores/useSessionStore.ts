@@ -157,6 +157,23 @@ function isEquivalentNormalizedMessage(a: NormalizedMessage, b: NormalizedMessag
     return false;
   }
 
+  // A client-side stream finalises into a `text_<ts>_<rand>` entry while the
+  // server-canonical message (loaded later via the JSONL fs-watch refresh)
+  // gets its own `<uuid>_<partIdx>` id and a slightly later timestamp. Both
+  // represent the same logical assistant turn, so dedup on content alone for
+  // assistant text — otherwise the user sees the same bubble twice.
+  if (
+    a.kind === 'text' &&
+    b.kind === 'text' &&
+    a.role === 'assistant' &&
+    b.role === 'assistant' &&
+    typeof a.content === 'string' &&
+    a.content.length > 0 &&
+    a.content === b.content
+  ) {
+    return true;
+  }
+
   return (
     a.kind === b.kind &&
     a.timestamp === b.timestamp &&
