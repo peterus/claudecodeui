@@ -40,32 +40,44 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     // re-run of the effect (e.g. on token refresh) would short-circuit connect()
     // at its unmounted guard and leave the socket permanently disconnected.
     unmountedRef.current = false;
-    connect();
 
-    return () => {
-      unmountedRef.current = true;
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-    };
-  }, [token]); // everytime token changes, we reconnect
+    // Inline connect() so the effect owns the full lifecycle of every socket
+    // it creates — no stale closures, and stale event handlers from a previous
+    // run can be detected by comparing against the current wsRef.
+    const connect = () => {
+      if (unmountedRef.current) return;
 
-  const connect = useCallback(() => {
-    if (unmountedRef.current) return; // Prevent connection if unmounted
-    try {
-      // Construct WebSocket URL
+      // Close any prior socket before opening a new one. wsRef.current is
+      // populated immediately on `new WebSocket(...)` (not deferred to onopen)
+      // so re-runs of this effect can never accumulate parallel connections.
+      if (wsRef.current && wsRef.current.readyState !== WebSocket.CLOSED) {
+        try { wsRef.current.close(); } catch { /* ignore */ }
+      }
+      wsRef.current = null;
+
       const wsUrl = buildWebSocketUrl(token);
+      if (!wsUrl) {
+        console.warn('No authentication token found for WebSocket connection');
+        return;
+      }
 
-      if (!wsUrl) return console.warn('No authentication token found for WebSocket connection');
-      
-      const websocket = new WebSocket(wsUrl);
+      let websocket: WebSocket;
+      try {
+        websocket = new WebSocket(wsUrl);
+      } catch (error) {
+        console.error('Error creating WebSocket connection:', error);
+        return;
+      }
+      wsRef.current = websocket;
+
+      const isCurrent = () => wsRef.current === websocket;
 
       websocket.onopen = () => {
+        if (!isCurrent()) {
+          try { websocket.close(); } catch { /* ignore */ }
+          return;
+        }
         setIsConnected(true);
-        wsRef.current = websocket;
         if (hasConnectedRef.current) {
           // This is a reconnect — signal so components can catch up on missed messages
           setLatestMessage({ type: 'websocket-reconnected', timestamp: Date.now() });
@@ -74,6 +86,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       };
 
       websocket.onmessage = (event) => {
+        if (!isCurrent()) return;
         try {
           const data = JSON.parse(event.data);
           setLatestMessage(data);
@@ -83,23 +96,39 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       };
 
       websocket.onclose = () => {
+        if (!isCurrent()) return;
         setIsConnected(false);
         wsRef.current = null;
-        
-        // Attempt to reconnect after 3 seconds
+
+        // Attempt to reconnect after 3 seconds — only if no other run of this
+        // effect has already taken over (which would have populated wsRef).
+        if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
         reconnectTimeoutRef.current = setTimeout(() => {
-          if (unmountedRef.current) return; // Prevent reconnection if unmounted
+          if (unmountedRef.current) return;
+          if (wsRef.current) return;
           connect();
         }, 3000);
       };
 
       websocket.onerror = (error) => {
+        if (!isCurrent()) return;
         console.error('WebSocket error:', error);
       };
+    };
 
-    } catch (error) {
-      console.error('Error creating WebSocket connection:', error);
-    }
+    connect();
+
+    return () => {
+      unmountedRef.current = true;
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+      if (wsRef.current) {
+        try { wsRef.current.close(); } catch { /* ignore */ }
+        wsRef.current = null;
+      }
+    };
   }, [token]); // everytime token changes, we reconnect
 
   const sendMessage = useCallback((message: any) => {
