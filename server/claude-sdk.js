@@ -857,6 +857,14 @@ function getPendingApprovalsForSession(sessionId) {
 /**
  * Reconnect a session's WebSocketWriter to a new raw WebSocket.
  * Called when client reconnects (e.g. page refresh) while SDK is still running.
+ *
+ * Only swaps when the current writer's socket is dead or the request comes from
+ * the same socket. A duplicate `check-session-status` from a second tab (or a
+ * benign re-fire of the client's session-load effect) on a still-alive primary
+ * connection used to override the writer onto the secondary socket, which then
+ * silently swallowed the in-flight stream and `complete` events — the user's
+ * primary tab kept showing the loading indicator forever.
+ *
  * @param {string} sessionId - The session ID
  * @param {Object} newRawWs - The new raw WebSocket connection
  * @returns {boolean} True if writer was successfully reconnected
@@ -864,6 +872,19 @@ function getPendingApprovalsForSession(sessionId) {
 function reconnectSessionWriter(sessionId, newRawWs) {
   const session = getSession(sessionId);
   if (!session?.writer?.updateWebSocket) return false;
+
+  const currentWs = session.writer.ws;
+  if (currentWs === newRawWs) {
+    return false;
+  }
+
+  // WebSocket.OPEN === 1 in the `ws` library; treat OPEN as "still alive".
+  const currentIsAlive = currentWs && currentWs.readyState === 1;
+  if (currentIsAlive) {
+    console.log(`[RECONNECT] Skipped writer swap for session ${sessionId} — current socket still alive`);
+    return false;
+  }
+
   session.writer.updateWebSocket(newRawWs);
   console.log(`[RECONNECT] Writer swapped for session ${sessionId}`);
   return true;
