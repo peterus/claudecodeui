@@ -874,19 +874,24 @@ function reconnectSessionWriter(sessionId, newRawWs) {
   if (!session?.writer?.updateWebSocket) return false;
 
   const currentWs = session.writer.ws;
+  const fromId = currentWs?._connId || 'none';
+  const toId = newRawWs?._connId || 'none';
+  const fromState = currentWs ? currentWs.readyState : 'null';
+
   if (currentWs === newRawWs) {
+    console.log(`[RECONNECT] No-op for session ${sessionId} (same socket [${fromId}])`);
     return false;
   }
 
   // WebSocket.OPEN === 1 in the `ws` library; treat OPEN as "still alive".
   const currentIsAlive = currentWs && currentWs.readyState === 1;
   if (currentIsAlive) {
-    console.log(`[RECONNECT] Skipped writer swap for session ${sessionId} — current socket still alive`);
+    console.log(`[RECONNECT] Skipped writer swap for session ${sessionId} — current socket [${fromId}] still alive (would swap to [${toId}])`);
     return false;
   }
 
   session.writer.updateWebSocket(newRawWs);
-  console.log(`[RECONNECT] Writer swapped for session ${sessionId}`);
+  console.log(`[RECONNECT] Writer swapped for session ${sessionId}: [${fromId}] (state=${fromState}) -> [${toId}]`);
   return true;
 }
 

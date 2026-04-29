@@ -1391,7 +1391,12 @@ class WebSocketWriter {
 
 // Handle chat WebSocket connections
 function handleChatConnection(ws, request) {
-    console.log('[INFO] Chat WebSocket connected');
+    // Tag each socket with a short id so paired connect/disconnect/swap log lines can be correlated.
+    const connId = Math.random().toString(36).slice(2, 8);
+    ws._connId = connId;
+    const remote = request?.socket?.remoteAddress || 'unknown';
+    const userAgent = request?.headers?.['user-agent']?.slice(0, 60) || 'unknown';
+    console.log(`[INFO] Chat WebSocket connected [${connId}] from ${remote} ua="${userAgent}"`);
 
     // Add to connected clients for project updates
     connectedClients.add(ws);
@@ -1530,8 +1535,9 @@ function handleChatConnection(ws, request) {
         }
     });
 
-    ws.on('close', () => {
-        console.log('🔌 Chat client disconnected');
+    ws.on('close', (code, reason) => {
+        const reasonText = reason && reason.toString ? reason.toString() : '';
+        console.log(`🔌 Chat client disconnected [${connId}] code=${code} reason="${reasonText}"`);
         // Remove from connected clients
         connectedClients.delete(ws);
     });
